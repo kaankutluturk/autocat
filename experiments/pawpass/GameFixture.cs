@@ -150,8 +150,17 @@ public class Game {
 }
 }
 
+public class EmoteDonutEntry : MonoBehaviour {
+    private Component _emoteSpawner = new Component();
+    public BongoCat.SteamItemRuntime SteamItem;
+    public void SpawnEmoteParticle() { Calls.Run("EmoteDonutEntry.SpawnEmoteParticle", this, () => { }); }
+}
+
 public class EmoteDonut : MonoBehaviour {
     public static EmoteDonut Instance;
+    private readonly List<EmoteDonutEntry> _entries = new List<EmoteDonutEntry>();
+    public List<EmoteDonutEntry> TestEntries { get { return _entries; } }
+    private void RearrangeEmotes() { Calls.Run("EmoteDonut.RearrangeEmotes", this, () => { }); }
 }
 
 namespace BongoCat.SteamJsonParser {
@@ -204,16 +213,109 @@ public class Shop : MonoBehaviour {
     public bool CanGetChest { get { return Ready; } }
 }
 
+public enum ExchangeGroup { None, Cosmetics, Emotes }
+public enum QualityCategory { Common, Uncommon, Rare }
+
+public class SteamItemRuntime {
+    public ItemData RuntimeData;
+    public ExchangeGroup ExchangeGroup;
+    public QualityCategory QualityCategory;
+    public bool IsFavorite, IsEventItem, TestConsumable;
+    public long CurrentlyInExchangeSlot, CurrentlyInTrash;
+    public Action OnItemUpdated;
+    public int Id { get { return RuntimeData.id; } }
+    public bool IsConsumable { get { return TestConsumable; } }
+}
+
+public class ExchangeSlot : MonoBehaviour {
+    public SteamItemRuntime ItemSlotted;
+    private long _slottedAmount;
+
+    public void SetItem(SteamItemRuntime item, long amount) {
+        if (item == null && ItemSlotted != null)ItemSlotted.CurrentlyInExchangeSlot -= _slottedAmount;
+        ItemSlotted = item;
+        if (item == null)return;
+        _slottedAmount = amount;
+        item.CurrentlyInExchangeSlot += amount;
+    }
+}
+
+// The saved value is only read once the toggle has been shown.
+public class PlayerPrefsToggle : MonoBehaviour {
+    private string _playerPrefsKey = "ExcludeEventItems";
+    private bool _defaultValue, _value;
+    public bool Value { get { return _value; } }
+}
+
+// Build 27626659: ten slots, duplicates picked by group and quality, one exchange per ten slotted items.
 public class ItemExchange : MonoBehaviour {
-    public enum Group { Cosmetic, Emote }
     public static ItemExchange Instance;
     public bool _isExchanging;
     public int _possibleExchanges;
-    public List<object> _exchangeSlots = new List<object>();
-    public bool HasItemsSlotted { get { return false; } }
+    public bool TestSucceeds = true;
+    public List<ExchangeSlot> _exchangeSlots = new List<ExchangeSlot>();
+    private PlayerPrefsToggle _excludeEventItems = new PlayerPrefsToggle();
+    public bool HasItemsSlotted { get { return _exchangeSlots.Exists(s => s.ItemSlotted != null); } }
 
-    public bool CanFillExchangeWithDuplicates(Group group, object unused) {
-        return Calls.Get("ItemExchange.CanFillExchangeWithDuplicates", this, () => false);
+    public ItemExchange() {
+        for (int i = 0; i < 10; i++)_exchangeSlots.Add(new ExchangeSlot());
+    }
+
+    private List<SteamItemRuntime> GetDuplicateItems(bool ignoreTab) {
+        if (!ignoreTab)throw new InvalidOperationException("the open tab belongs to the player");
+        var found = new List<SteamItemRuntime>();
+        foreach (SteamItemRuntime item in CatInventory.Instance.Items)
+            if (item.RuntimeData.GetTotalQuantity() > 1 && item.ExchangeGroup != ExchangeGroup.None &&
+                    !item.IsFavorite && !(_excludeEventItems.Value && item.IsEventItem))
+                found.Add(item);
+        return found;
+    }
+
+    public bool TryGetFillableQuality(ExchangeGroup group, out QualityCategory quality) {
+        Calls.Run("ItemExchange.TryGetFillableQuality", this, () => { });
+        foreach (QualityCategory candidate in Enum.GetValues(typeof(QualityCategory))) {
+            long spare = 0;
+            foreach (var item in GetDuplicateItems(true))
+                if (item.ExchangeGroup == group && item.QualityCategory == candidate)
+                    spare += item.RuntimeData.GetTotalQuantity() - 1;
+            quality = candidate;
+            if (spare >= _exchangeSlots.Count)return true;
+        }
+        quality = QualityCategory.Common;
+        return false;
+    }
+
+    public void SlotItem(SteamItemRuntime item, long amount) {
+        if (_isExchanging)return;
+        for (long i = 0; i < amount; i++) {
+            var free = _exchangeSlots.Find(s => s.ItemSlotted == null);
+            if (free == null)break;
+            free.SetItem(item, 1);
+        }
+        UpdateInteractable();
+    }
+
+    public void UnslotAllItems() {
+        if (_isExchanging)return;
+        foreach (var slot in _exchangeSlots)slot.SetItem(null, 1);
+        UpdateInteractable();
+    }
+
+    public void UpdateInteractable() {
+        _possibleExchanges = _exchangeSlots.FindAll(s => s.ItemSlotted != null).Count / _exchangeSlots.Count;
+    }
+
+    private IEnumerator ExchangeRoutine(List<SteamItemRuntime> items, int iterations) {
+        Calls.Run("ItemExchange.ExchangeRoutine", this, () => { });
+        _isExchanging = true;
+        yield return null;
+        if (TestSucceeds) {
+            foreach (var item in items)FakeSteam.Items[item.Id] = FakeSteam.Quantity(item.Id) - 1;
+            Heathen.SteamworksIntegration.API.StatsAndAchievements.Client.Exchanges += iterations;
+        }
+        foreach (var slot in _exchangeSlots)slot.SetItem(null, 1);
+        _isExchanging = false;
+        UpdateInteractable();
     }
 }
 

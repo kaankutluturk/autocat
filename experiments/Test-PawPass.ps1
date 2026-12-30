@@ -14,7 +14,9 @@ foreach($variant in @('','NO_PAWPASS','NO_ROW_CLAIM','ROWS_RENAMED','UNCLAIMED_C
  $define=if($variant -eq 'DRYRUN'){'/define:DRYRUN;AUTOCAT_PAWPASS_DRYRUN'}elseif($variant){"/define:VARIANT;$variant"}else{'/define:STANDARD'}
  & $compiler /nologo /target:library "/out:$folder\UnityEngine.CoreModule.dll" (Join-Path $fixtures 'UnityFixture.cs')
  if($LASTEXITCODE -ne 0){throw 'Unity fixture compilation failed'}
- & $compiler /nologo /target:library $define "/reference:$folder\UnityEngine.CoreModule.dll" "/out:$folder\Assembly-CSharp.dll" (Join-Path $fixtures 'GameFixture.cs')
+ & $compiler /nologo /target:library "/out:$folder\Heathen.Steamworks.dll" (Join-Path $fixtures 'HeathenFixture.cs')
+ if($LASTEXITCODE -ne 0){throw 'Steamworks fixture compilation failed'}
+ & $compiler /nologo /target:library $define "/reference:$folder\UnityEngine.CoreModule.dll" "/reference:$folder\Heathen.Steamworks.dll" "/out:$folder\Assembly-CSharp.dll" (Join-Path $fixtures 'GameFixture.cs')
  if($LASTEXITCODE -ne 0){throw "Game fixture compilation failed ($variant)"}
  & $compiler /nologo /warn:0 $define "/reference:$folder\UnityEngine.CoreModule.dll" "/reference:$folder\Assembly-CSharp.dll" "/out:$folder\PawPassTests.exe" (Join-Path $fixtures 'PawPassTests.cs') @sources
  if($LASTEXITCODE -ne 0){throw "PawPass fixture compilation failed ($variant)"}

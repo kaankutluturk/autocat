@@ -17,7 +17,7 @@ namespace AutocatBridge {
 public sealed partial class Worker {
     string problem = "";
     bool running, emoting;
-    float emoteBudget, tapScale, frameAverage, framePeak;
+    float emoteBudget, tapScale, frameAverage, framePeak, nextExchange;
     int emoteRate, emoteCalls, emoteTotal, trades;
     static uint GetCurrentProcessId() { return (uint)System.Diagnostics.Process.GetCurrentProcess().Id; }
     static object Field(object target, string name) { throw new NotSupportedException(); }

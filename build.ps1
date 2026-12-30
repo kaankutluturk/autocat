@@ -59,9 +59,3 @@ if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }
     # The patched reference copy of the game library must not stay in the temp folder, also when a compile fails.
     Remove-Item -LiteralPath $referenceDirectory -Recurse -Force -ErrorAction SilentlyContinue
 }
-
-
-
-
-
-

@@ -10,7 +10,6 @@ using AutoCat.Diagnostics;
 
 namespace AutocatBridge {
 public static class Entry {
-    internal static void Note(string text) { }
     static bool installed;
     static object keyHook;
     static FieldInfo keyEvent;
@@ -35,12 +34,10 @@ public static class Entry {
             callback = Install;
             keyEvent.SetValue(keyHook, Delegate.Combine(current, callback));
             installed = true;
-            Note("subscribed");
         }
     }
 
     static void Install(int taps) {
-        Note("main callback");
         keyEvent.SetValue(keyHook, Delegate.Remove((Delegate)keyEvent.GetValue(keyHook), callback));
         try {
             foreach (var obj in Resources.FindObjectsOfTypeAll(typeof(GameObject))) {
@@ -50,10 +47,9 @@ public static class Entry {
             var go = new GameObject("autocat.xyz.runtime");
             UnityEngine.Object.DontDestroyOnLoad(go);
             go.AddComponent<Worker>();
-            Note("component created");
-        } catch (Exception e) {
+        } catch (Exception) {
+            // The next attach starts over.
             installed = false;
-            Note(e.ToString());
         }
     }
 
@@ -98,7 +94,6 @@ public sealed partial class Worker : MonoBehaviour {
 
     void Awake() {
         DiagnosticStartup();
-        Entry.Note("Awake");
         try {
             foreach (var a in AppDomain.CurrentDomain.GetAssemblies())
                 if (a.GetName(false).Name == "Assembly-CSharp")game = a;
@@ -114,7 +109,6 @@ public sealed partial class Worker : MonoBehaviour {
         } catch (Exception e) {
             problem = e.Message;
             diagnostics.Fault("Runtime", "initialization.failed", e);
-            Entry.Note(e.ToString());
         }
     }
 
@@ -130,11 +124,24 @@ public sealed partial class Worker : MonoBehaviour {
     int Number(object obj, string name) { return Convert.ToInt32(Field(obj, name)); }
     bool Flag(object obj, string name) { return (bool)Field(obj, name); }
 
-    int ExchangeTab(object ex, int group) {
-        string name = group == 0 ? "CosmeticTabs" : "EmoteTabs";
-        var tabs = Static(ex.GetType(), name) as int[];
-        if (tabs == null || tabs.Length == 0)throw new MissingFieldException(name);
-        return tabs[0];
+    // The game's own duplicate list (keeps one copy, honors its favorite and event filters), limited to one group
+    // and quality. SlotDuplicates would follow the open inventory tab, which belongs to the player.
+    void SlotGroupDuplicates(object ex, object group, object quality) {
+        foreach (var item in (IEnumerable)Call(ex, "GetDuplicateItems", true)) {
+            if (!group.Equals(Field(item, "ExchangeGroup")) || !quality.Equals(Field(item, "QualityCategory")))
+                continue;
+            long spare = (long)Call(Field(item, "RuntimeData"), "GetTotalQuantity") -
+                (long)Field(item, "CurrentlyInTrash") - 1;
+            // SlotItem stops by itself once every slot is taken.
+            if (spare > 0)Call(ex, "SlotItem", item, spare);
+        }
+    }
+
+    // The game reads this saved option only once its settings panel has been shown.
+    void LoadEventFilter(object ex) {
+        var toggle = Field(ex, "_excludeEventItems");
+        int saved = PlayerPrefs.GetInt((string)Field(toggle, "_playerPrefsKey"), Flag(toggle, "_defaultValue") ? 1 : 0);
+        cache.Field(toggle.GetType(), "_value").SetValue(toggle, saved == 1);
     }
 
     void Update() {
@@ -195,29 +202,27 @@ public sealed partial class Worker : MonoBehaviour {
                     emoteResolved = true;
                     var donut = Static(donutType, "Instance");
                     if (donut != null) {
-                        var entries = (IDictionary)Field(donut, "IDtoEmoteEntry");
-                        IList deadKeys = null;
-                        foreach (DictionaryEntry pair in entries) {
-                            var entryComponent = pair.Value as Component;
-                            if (entryComponent == null) {
-                                if (deadKeys == null)deadKeys = new System.Collections.Generic.List<object>();
-                                deadKeys.Add(pair.Key);
+                        var entries = (IList)Field(donut, "_entries");
+                        int dead = 0;
+                        for (int i = 0; i < entries.Count; i++) {
+                            var entry = entries[i];
+                            if (entry as Component == null) {
+                                entries.RemoveAt(i--);
+                                dead++;
                                 continue;
                             }
-                            var item = Field(pair.Value, "_steamItem");
-                            if (item != null && !(bool)Call(item, "get_IsConsumable")) {
-                                frameEmote = pair.Value;
-                                break;
-                            }
+                            if (frameEmote != null)continue;
+                            // Consumables include the snowball, whose entry starts aiming instead of playing.
+                            var item = Field(entry, "SteamItem");
+                            if (item != null && !(bool)Call(item, "get_IsConsumable"))frameEmote = entry;
                         }
-                        if (deadKeys != null) {
-                            foreach (var key in deadKeys)entries.Remove(key);
+                        if (dead > 0) {
                             try {
                                 Call(donut, "RearrangeEmotes");
                             } catch (Exception e) {
                                 diagnostics.Fault("Emotes", "wheel.rearrange.failed", e);
                             }
-                            EmoteDiagnostic("pruned dead wheel entries=" + deadKeys.Count.ToString());
+                            EmoteDiagnostic("pruned dead wheel entries=" + dead.ToString());
                         }
                     }
                 }
@@ -335,41 +340,33 @@ public sealed partial class Worker : MonoBehaviour {
                     } else {
                         // Clean up only our unchanged selection after completion or a failed attempt.
                         if (has) {
-                            foreach (var slot in (IEnumerable)Field(ex, "_exchangeSlots"))
-                                Call(slot, "SetItem", null, 1L);
-                            Call(ex, "UpdateInteractable");
+                            Call(ex, "UnslotAllItems");
                             ownSlots = false;
                         }
                         PruneDestroyedInventoryCallbacks();
+                        LoadEventFilter(ex);
                         int group = nextGroup;
                         nextGroup = nextGroup == 0 ? 1 : 0;
-                        var ready = cache.Method(ex.GetType(), "CanFillExchangeWithDuplicates", 2);
+                        var ready = cache.Method(ex.GetType(), "TryGetFillableQuality", 2);
+                        // By name: the game has renumbered this enum before.
                         object[] arguments = {
-                            Enum.ToObject(ready.GetParameters()[0].ParameterType, group),
+                            Enum.Parse(ready.GetParameters()[0].ParameterType, group == 0 ? "Cosmetics" : "Emotes"),
                             null
                         };
                         if ((bool)ready.Invoke(ex, arguments)) {
-                            Call(ex, "OpenTab", ExchangeTab(ex, group));
-                            // Recheck after changing category, before touching slots.
-                            if ((bool)ready.Invoke(ex, arguments)) {
-                                try {
-                                    Call(ex, "SlotDuplicates");
-                                } finally {
-                                    RememberSelection(ex);
-                                }
-                                ExchangeLog("slotted=" + ownSlots.ToString() + " possible=" +
-                                    Number(ex, "_possibleExchanges").ToString() + " group=" + group.ToString());
-                                Call(ex, "UpdateInteractable");
-                                if (ownSlots && Number(ex, "_possibleExchanges") > 0 &&
-                                        !Flag(ex, "_isExchanging")) {
-                                    StartBackgroundExchange(ex);
-                                    // Keep ownership until the game finishes; do not label leftovers manual.
-                                } else if (ownSlots && SameSelection(ex)) {
-                                    foreach (var slot in (IEnumerable)Field(ex, "_exchangeSlots"))
-                                        Call(slot, "SetItem", null, 1L);
-                                    Call(ex, "UpdateInteractable");
-                                    ownSlots = false;
-                                }
+                            try {
+                                SlotGroupDuplicates(ex, arguments[0], arguments[1]);
+                            } finally {
+                                RememberSelection(ex);
+                            }
+                            ExchangeLog("slotted=" + ownSlots.ToString() + " possible=" +
+                                Number(ex, "_possibleExchanges").ToString() + " group=" + group.ToString());
+                            if (ownSlots && Number(ex, "_possibleExchanges") > 0 && !Flag(ex, "_isExchanging")) {
+                                StartBackgroundExchange(ex);
+                                // Keep ownership until the game finishes; do not label leftovers manual.
+                            } else if (ownSlots && SameSelection(ex)) {
+                                Call(ex, "UnslotAllItems");
+                                ownSlots = false;
                             }
                         }
                     }
@@ -456,9 +453,7 @@ public sealed partial class Worker : MonoBehaviour {
     }
 
     void ExchangeLog(string message) {
-        diagnostics.Limited(message.StartsWith("slotted=") ||
-            message.StartsWith("removed destroyed") ? LogLevel.Info : LogLevel.Error, "Exchange", "state",
-            message);
+        diagnostics.Limited(LogLevel.Info, "Exchange", "state", message);
     }
 
     void EmoteDiagnostic(string message) {
@@ -477,8 +472,12 @@ public sealed partial class Worker : MonoBehaviour {
         var routine = (IEnumerator)method.Invoke(ex, new object[] {items, possible});
         var go = new GameObject("autocat.exchange.request");
         UnityEngine.Object.DontDestroyOnLoad(go);
-        var observation = ObserveExchangeStart(routine, items, possible);
-        go.AddComponent<ExchangeRunner>().Begin(routine, () => ObserveExchangeEnd(observation));
+        var observation = ObserveExchangeStart(items, possible);
+        go.AddComponent<ExchangeRunner>().Begin(routine, () => {
+            // The game emptied the slots; whatever is slotted next belongs to the player.
+            if (!(bool)Call(ex, "get_HasItemsSlotted"))ownSlots = false;
+            ObserveExchangeEnd(observation);
+        });
     }
 
     // Skips the shop timer, then buys one chest once the game marks it ready.
@@ -566,7 +565,6 @@ public sealed partial class Worker : MonoBehaviour {
     }
 
     void Server() {
-        Entry.Note("Server starting");
         while (!closed) {
             try {
                 using (var p = new NamedPipeServerStream("autocat-control-" + GetCurrentProcessId().ToString(),
@@ -650,7 +648,6 @@ public sealed partial class Worker : MonoBehaviour {
                 if (!closed) {
                     diagnostics.Fault("Connection", "server.failed", e);
                     problem = "Connection: " + e.Message;
-                    Entry.Note(e.ToString());
                 }
             } finally {
                 lock (gate) {

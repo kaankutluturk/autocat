@@ -71,6 +71,13 @@ public static class Time {
 }
 
 public static class PlayerPrefs {
+    public static readonly Dictionary<string, int> Ints = new Dictionary<string, int>();
+
+    public static int GetInt(string key, int fallback) {
+        int value;
+        return Ints.TryGetValue(key, out value) ? value : fallback;
+    }
+
     public static string GetString(string key, string fallback) { return fallback; }
 }
 

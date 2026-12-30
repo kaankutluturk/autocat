@@ -443,6 +443,34 @@ static class PawPassTests {
     }
 #endif
 
+    static SteamItemRuntime Duplicate(ExchangeGroup group, QualityCategory quality, long quantity) {
+        var item = new SteamItemRuntime {
+            RuntimeData = FakeSteam.NewId(), ExchangeGroup = group, QualityCategory = quality
+        };
+        FakeSteam.Items[item.Id] = quantity;
+        CatInventory.Instance.Items.Add(item);
+        return item;
+    }
+
+    // The Unity model only records coroutines, so the exchange must be run before the next attempt is due.
+    static void AwaitExchange(Rig rig) {
+        MonoBehaviour.Started.Clear();
+        for (int i = 0; i < 30 && MonoBehaviour.Started.Count == 0; i++)rig.Poll(0.5f);
+    }
+
+    // Runs the exchange coroutine to its end, stepping into nested ones as Unity does.
+    static void PumpExchange() {
+        var routines = MonoBehaviour.Started.ToArray();
+        MonoBehaviour.Started.Clear();
+        Assert(routines.Length == 1, "one exchange coroutine: " + routines.Length);
+        Pump(routines[0]);
+    }
+
+    static void Pump(System.Collections.IEnumerator routine) {
+        while (routine.MoveNext())
+            if (routine.Current is System.Collections.IEnumerator)Pump((System.Collections.IEnumerator)routine.Current);
+    }
+
 #if DRYRUN
     static void Standard() {
         Check("dry-run build: the claim it would make is logged once per activation and nothing is started", () => {
@@ -730,11 +758,11 @@ static class PawPassTests {
                 FakeSteam.Items[1] = 1;
                 rig.Run(12);
                 Assert(Calls.Direct("ShopItem.Buy") == 0, "no gift request while the claim is outstanding");
-                Assert(Calls.Count("ItemExchange.CanFillExchangeWithDuplicates") == 0, "no exchange attempt either");
+                Assert(Calls.Count("ItemExchange.TryGetFillableQuality") == 0, "no exchange attempt either");
                 FakeSteam.Complete(true);
                 rig.Run(6);
                 Assert(Calls.Direct("ShopItem.Buy") == 1, "gift collected afterwards");
-                Assert(Calls.Count("ItemExchange.CanFillExchangeWithDuplicates") > 0, "exchange checks resume");
+                Assert(Calls.Count("ItemExchange.TryGetFillableQuality") > 0, "exchange checks resume");
             }
         });
         Check("a failing read of the gift and exchange state: nothing new starts, a claim in flight still ends", () => {
@@ -746,7 +774,7 @@ static class PawPassTests {
                 rig.Worker.exchange = true;
                 rig.Run(40);
                 Assert(!rig.Get<PawPassClaim>("pawPassClaim").Pending, "timed out although the read fails");
-                Assert(Calls.Count("ItemExchange.CanFillExchangeWithDuplicates") > 0, "exchange is released");
+                Assert(Calls.Count("ItemExchange.TryGetFillableQuality") > 0, "exchange is released");
                 rig.Run(120);
                 Assert(rig.Claims() == 1 && rig.Status() == "pawpass not ready", "no new claim: " + rig.Status());
                 Assert(rig.State()[0] == "OK" && rig.Get<string>("problem") == "", "other state unaffected");
@@ -1123,6 +1151,136 @@ static class PawPassTests {
                     Assert(!rig.Worker.running && !rig.Worker.pawPass, "cleared when the menu went away");
                 }
             });
+        Check("exchange: ten spare copies of one group and quality go in, one copy stays, success is counted", () => {
+            for (int mode = 0; mode < 2; mode++)
+                using (var rig = new Rig()) {
+                    var group = mode == 0 ? ExchangeGroup.Cosmetics : ExchangeGroup.Emotes;
+                    var a = Duplicate(group, QualityCategory.Uncommon, 5);
+                    var b = Duplicate(group, QualityCategory.Uncommon, 8);
+                    var otherGroup = mode == 0 ? ExchangeGroup.Emotes : ExchangeGroup.Cosmetics;
+                    var others = new[] {
+                        Duplicate(group, QualityCategory.Rare, 6),
+                        Duplicate(ExchangeGroup.None, QualityCategory.Uncommon, 50),
+                        Duplicate(otherGroup, QualityCategory.Uncommon, 9)
+                    };
+                    var favorite = Duplicate(group, QualityCategory.Uncommon, 30);
+                    favorite.IsFavorite = true;
+                    rig.Worker.running = rig.Worker.exchange = true;
+                    AwaitExchange(rig);
+                    Assert(rig.Get<string>("problem") == "", rig.Get<string>("problem"));
+                    Assert(a.CurrentlyInExchangeSlot == 4 && b.CurrentlyInExchangeSlot == 6,
+                        "one copy of each is kept");
+                    foreach (var other in others)Assert(other.CurrentlyInExchangeSlot == 0, "wrong item slotted");
+                    Assert(favorite.CurrentlyInExchangeSlot == 0, "favorite slotted");
+                    Assert(rig.Get<int>("trades") == 0, "not counted before the result");
+                    PumpExchange();
+                    rig.Run(12);
+                    Assert(Calls.Count("ItemExchange.ExchangeRoutine") == 1, "submitted once");
+                    Assert(a.RuntimeData.GetTotalQuantity() == 1 && b.RuntimeData.GetTotalQuantity() == 2, "consumed");
+                    Assert(rig.Get<int>("trades") == 1, "counted once: " + rig.Get<int>("trades"));
+                }
+        });
+        Check("exchange: nine spare copies are not enough, and slots the player filled are left alone", () => {
+            using (var rig = new Rig()) {
+                var item = Duplicate(ExchangeGroup.Cosmetics, QualityCategory.Common, 10);
+                rig.Worker.running = rig.Worker.exchange = true;
+                rig.Run(12);
+                Assert(!rig.Exchange.HasItemsSlotted, "nothing slotted");
+                FakeSteam.Items[item.Id] = 40;
+                rig.Exchange.SlotItem(item, 3);
+                rig.Run(12);
+                Assert(item.CurrentlyInExchangeSlot == 3, "manual slots unchanged");
+                Assert(rig.Get<string>("problem").StartsWith("Manual exchange"), "asks to clear them");
+                Assert(Calls.Count("ItemExchange.ExchangeRoutine") == 0, "nothing submitted");
+            }
+        });
+        Check("exchange: a failed request is retried after a minute and only the retry is counted", () => {
+            using (var rig = new Rig()) {
+                rig.Exchange.TestSucceeds = false;
+                var item = Duplicate(ExchangeGroup.Cosmetics, QualityCategory.Common, 11);
+                rig.Worker.running = rig.Worker.exchange = true;
+                AwaitExchange(rig);
+                PumpExchange();
+                rig.Run(50);
+                Assert(Calls.Count("ItemExchange.ExchangeRoutine") == 1 && MonoBehaviour.Started.Count == 0, "waits");
+                rig.Exchange.TestSucceeds = true;
+                AwaitExchange(rig);
+                PumpExchange();
+                rig.Run(70);
+                Assert(item.RuntimeData.GetTotalQuantity() == 1, "one copy left");
+                Assert(rig.Get<int>("trades") == 1, "only the retry counts: " + rig.Get<int>("trades"));
+                Assert(((System.Collections.IList)rig.Get<object>("exchangeObservations")).Count == 0, "given up");
+            }
+        });
+        Check("exchange: slots left by an unfinished attempt are emptied before the next one", () => {
+            using (var rig = new Rig()) {
+                var item = Duplicate(ExchangeGroup.Cosmetics, QualityCategory.Common, 25);
+                rig.Worker.running = rig.Worker.exchange = true;
+                AwaitExchange(rig);
+                Assert(item.CurrentlyInExchangeSlot == 10, "slotted");
+                rig.Run(5.5f);
+                Assert(!rig.Exchange.HasItemsSlotted && item.CurrentlyInExchangeSlot == 0, "emptied");
+                AwaitExchange(rig);
+                Assert(item.CurrentlyInExchangeSlot == 10, "slotted afresh");
+                Assert(rig.Get<string>("problem") == "", rig.Get<string>("problem"));
+            }
+        });
+        Check("exchange: the same items slotted by the player right after an exchange are left alone", () => {
+            using (var rig = new Rig()) {
+                var item = Duplicate(ExchangeGroup.Cosmetics, QualityCategory.Common, 40);
+                rig.Worker.running = rig.Worker.exchange = true;
+                AwaitExchange(rig);
+                PumpExchange();
+                rig.Exchange.SlotItem(item, 10);
+                rig.Run(12);
+                Assert(item.CurrentlyInExchangeSlot == 10 && MonoBehaviour.Started.Count == 0, "untouched");
+                Assert(rig.Get<string>("problem").StartsWith("Manual exchange"), "asks to clear them");
+            }
+        });
+        Check("exchange: copies in the trash are not spare, and the saved event filter always applies", () => {
+            using (var rig = new Rig()) {
+                var item = Duplicate(ExchangeGroup.Cosmetics, QualityCategory.Common, 11);
+                item.CurrentlyInTrash = 1;
+                rig.Worker.running = rig.Worker.exchange = true;
+                rig.Run(12);
+                Assert(MonoBehaviour.Started.Count == 0 && !rig.Exchange.HasItemsSlotted, "nine are not enough");
+                item.CurrentlyInTrash = 0;
+                item.IsEventItem = true;
+                PlayerPrefs.Ints["ExcludeEventItems"] = 1;
+                rig.Run(12);
+                Assert(MonoBehaviour.Started.Count == 0, "event item kept");
+                PlayerPrefs.Ints.Clear();
+                AwaitExchange(rig);
+                Assert(MonoBehaviour.Started.Count == 1, "exchanged once the filter is off");
+            }
+        });
+        Check("auto emote: destroyed entries are removed, consumables skipped, the reusable emote plays", () => {
+            using (var rig = new Rig()) {
+                var donut = EmoteDonut.Instance = new EmoteDonut();
+                var dead = new EmoteDonutEntry {SteamItem = new SteamItemRuntime(), Destroyed = true};
+                var snowball = new EmoteDonutEntry {SteamItem = new SteamItemRuntime {TestConsumable = true}};
+                var reusable = new EmoteDonutEntry {SteamItem = new SteamItemRuntime()};
+                donut.TestEntries.AddRange(new[] {dead, snowball});
+                rig.Worker.running = rig.Worker.emoting = true;
+                rig.Run(3);
+                Assert(donut.TestEntries.Count == 1 && Calls.Count("EmoteDonut.RearrangeEmotes") == 1, "pruned once");
+                Assert(Calls.Count("EmoteDonutEntry.SpawnEmoteParticle") == 0, "a consumable never plays");
+                bool asked = false;
+                for (int i = 0; i < 10; i++) {
+                    rig.Poll(0.5f);
+                    asked |= rig.Get<string>("problem") == "Emotes: equip a non-consumable emote";
+                }
+                Assert(asked, "asks for a reusable emote");
+                donut.TestEntries.AddRange(new[] {reusable, new EmoteDonutEntry {Destroyed = true}});
+                rig.Run(3);
+                Assert(donut.TestEntries.Count == 2, "a destroyed entry behind the reusable one is removed too");
+                Assert(Calls.Count("EmoteDonutEntry.SpawnEmoteParticle") > 0, "plays");
+                Assert(Calls.Log.TrueForAll(k => k.Name != "EmoteDonutEntry.SpawnEmoteParticle" ||
+                    k.Target == (object)reusable), "only the reusable one");
+                Assert(rig.Get<string>("problem") == "", rig.Get<string>("problem"));
+                EmoteDonut.Instance = null;
+            }
+        });
         Check("log volume: one line when resolved, three per confirmed claim, none per poll", () => {
             string session = Guid.NewGuid().ToString("N");
             var rig = new Rig(4, 0);

@@ -99,11 +99,9 @@ public sealed partial class Worker {
 
     sealed class ExchangeObservation {
         public long Id;
-        public int Before, Expected;
+        public int Before, Expected, Delta = -1;
         public bool BeforeValid, Completed;
         public float Deadline, Next;
-        public IEnumerator Routine;
-        public FieldInfo Closure;
         public object[] Items;
         public long[] Quantities;
     }
@@ -130,7 +128,7 @@ public sealed partial class Worker {
         }
     }
 
-    ExchangeObservation ObserveExchangeStart(IEnumerator routine, IList items, int expected) {
+    ExchangeObservation ObserveExchangeStart(IList items, int expected) {
         try {
             if (exchangeObservations.Count >= 16) {
                 diagnostics.Limited(LogLevel.Warn, "Exchange", "observation.backlog",
@@ -140,21 +138,11 @@ public sealed partial class Worker {
             var observation = new ExchangeObservation {
                 Id = ++exchangeId,
                 Expected = expected,
-                Routine = routine,
                 Deadline = Time.realtimeSinceStartup + 60,
                 Items = new object[items.Count],
                 Quantities = new long[items.Count]
             };
             observation.BeforeValid = TryExchangeStat(out observation.Before);
-            foreach (var field in routine.GetType().GetFields(BindingFlags.Public | BindingFlags.NonPublic |
-                    BindingFlags.Instance))
-                if (field.FieldType.GetField("errored",
-                        BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) != null &&
-                        field.FieldType.GetField("exchangeCompleted",
-                            BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) != null) {
-                    observation.Closure = field;
-                    break;
-                }
             for (int i = 0; i < items.Count; i++) {
                 observation.Items[i] = items[i];
                 observation.Quantities[i] = (long)Call(Field(items[i], "RuntimeData"), "GetTotalQuantity");
@@ -177,6 +165,12 @@ public sealed partial class Worker {
     void ObserveExchangeEnd(ExchangeObservation o) {
         if (o == null)return;
         o.Completed = true;
+        // The game raises this stat only from a successful exchange callback, before the routine ends. Read here, a
+        // later exchange cannot be mistaken for this one.
+        int after;
+        if (TryExchangeStat(out after) && o.BeforeValid)o.Delta = after - o.Before;
+        // Steam may still carry out a request the game gave up on, so let the inventory catch up first.
+        if (o.Delta < o.Expected)nextExchange = Time.realtimeSinceStartup + 60;
         diagnostics.Values(LogLevel.Info, "Exchange", "routine.ended",
             "request={0}; awaiting observed result; coroutine end alone is not success", o.Id);
     }
@@ -186,36 +180,22 @@ public sealed partial class Worker {
             var o = exchangeObservations[i];
             if (now < o.Next)continue;
             o.Next = now + 1;
-            int after;
-            bool statValid = TryExchangeStat(out after);
-            bool error = false, callbackDone = false, closureKnown = false;
-            if (o.Closure != null) {
-                var closure = o.Closure.GetValue(o.Routine);
-                if (closure != null) {
-                    var flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-                    error = (bool)closure.GetType().GetField("errored", flags).GetValue(closure);
-                    callbackDone = (bool)closure.GetType().GetField("exchangeCompleted",
-                        flags).GetValue(closure);
-                    closureKnown = true;
-                }
-            }
             bool expired = now >= o.Deadline;
-            if (!o.Completed && !error && !expired)continue;
+            if (!o.Completed && !expired)continue;
             long consumed = 0;
-            foreach (var item in o.Items) {
-                int index = Array.IndexOf(o.Items, item);
-                long quantity = (long)Call(Field(item, "RuntimeData"), "GetTotalQuantity");
-                consumed += Math.Max(0, o.Quantities[index] - quantity);
+            for (int j = 0; j < o.Items.Length; j++) {
+                // One entry per slot, so an item can be listed more than once.
+                if (Array.IndexOf(o.Items, o.Items[j]) != j)continue;
+                long quantity = (long)Call(Field(o.Items[j], "RuntimeData"), "GetTotalQuantity");
+                consumed += Math.Max(0, o.Quantities[j] - quantity);
             }
-            int delta = statValid && o.BeforeValid ? after - o.Before : -1;
-            bool confirmed = o.Completed && closureKnown && callbackDone && !error && delta >= o.Expected &&
-                consumed > 0;
-            if (!confirmed && !error && !expired)continue;
+            bool confirmed = o.Completed && o.Delta >= o.Expected && consumed > 0;
+            if (!confirmed && !expired)continue;
             if (confirmed)trades += o.Expected;
             diagnostics.Values(confirmed ? LogLevel.Info : LogLevel.Warn, "Exchange",
-                confirmed ? "result.confirmed" : error ? "result.failed" : "result.unverified",
-                "request={0} gameSuccessDelta={1} consumedObserved={2} expected={3}; source=game-callback-flags+Steam-cache; concurrent manual activity can affect deltas",
-                o.Id, delta, consumed, o.Expected);
+                confirmed ? "result.confirmed" : "result.unverified",
+                "request={0} gameSuccessDelta={1} consumedObserved={2} expected={3}; source=Steam-cache; concurrent manual activity can affect deltas",
+                o.Id, o.Delta, consumed, o.Expected);
             exchangeObservations.RemoveAt(i);
         }
     }
