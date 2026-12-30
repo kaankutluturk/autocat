@@ -27,6 +27,10 @@ public static class Entry {
             if (keyHook == null)throw new Exception("Input hook not initialized");
             keyEvent = type.GetField("OnKeyPressed", BindingFlags.Public | BindingFlags.Instance);
             var current = (Delegate)keyEvent.GetValue(keyHook);
+#if AUTOCAT_MAC
+            // The loader can run while the game is still starting; the cat subscribes last.
+            if (current == null)throw new Exception("Input hook not initialized");
+#endif
             if (current != null)
                 foreach (var d in current.GetInvocationList())
                     if (d.Method.DeclaringType.Namespace == "AutocatBridge")
@@ -34,8 +38,32 @@ public static class Entry {
             callback = Install;
             keyEvent.SetValue(keyHook, Delegate.Combine(current, callback));
             installed = true;
+#if AUTOCAT_MAC
+            Wake(game);
+#endif
         }
     }
+
+#if AUTOCAT_MAC
+    // The Mac build has no tap pipe to wake the callback with, but the component that owned it still turns
+    // a queued tap into one key event on the main thread. Without it the player's next tap does the same.
+    static void Wake(Assembly game) {
+        try {
+            var ipc = game.GetType("BongoCat.TapTapLootIntegration.Ipc", true, false);
+            var instance = ipc.GetField("Instance", BindingFlags.Public | BindingFlags.Static).GetValue(null);
+            if (instance != null)
+                ipc.GetField("_taps", BindingFlags.NonPublic | BindingFlags.Instance).SetValue(instance, 1);
+        } catch (Exception) {
+            // Then the next tap wakes it.
+        }
+    }
+
+    // Sends taps the way the game's own input hook does. Main thread only.
+    internal static void Tap(int count) {
+        var listeners = (Action<int>)keyEvent.GetValue(keyHook);
+        if (listeners != null)listeners(count);
+    }
+#endif
 
     static void Install(int taps) {
         keyEvent.SetValue(keyHook, Delegate.Remove((Delegate)keyEvent.GetValue(keyHook), callback));
@@ -57,9 +85,22 @@ public static class Entry {
 }
 
 public sealed partial class Worker : MonoBehaviour {
+#if AUTOCAT_MAC
+    static uint GetCurrentProcessId() { return (uint)System.Diagnostics.Process.GetCurrentProcess().Id; }
+#else
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
     static extern uint GetCurrentProcessId();
+#endif
     internal volatile bool running, gifts, exchange, closed, emoting, instaGift, pawPass;
+#if AUTOCAT_MAC
+    // The Mac build has no tap pipe, so its menu asks for taps here.
+    internal volatile bool clicking;
+    volatile int tapRate = 1;
+    double tapFraction;
+    float tapAt;
+    long tapsSent;
+    const long TapCeiling = 2000000000;
+#endif
     // 0 none, 1 normal shop, 2 emote shop.
     internal volatile int giftButton;
     float giftButtonSince = -1;
@@ -67,7 +108,11 @@ public sealed partial class Worker : MonoBehaviour {
     string problem = "";
     string lastDiagnosticCommand = "";
     Thread thread;
+#if AUTOCAT_MAC
+    IDisposable pipe;
+#else
     NamedPipeServerStream pipe;
+#endif
     readonly object gate = new object();
     long lastContact = DateTime.UtcNow.Ticks;
     float nextRead, nextGift, nextExchange;
@@ -144,6 +189,44 @@ public sealed partial class Worker : MonoBehaviour {
         cache.Field(toggle.GetType(), "_value").SetValue(toggle, saved == 1);
     }
 
+#if AUTOCAT_MAC
+    internal static int TapGrant(ref double fraction, double seconds, int rate, long budget) {
+        fraction += Math.Min(0.25, Math.Max(0, seconds)) * Math.Max(1, rate);
+        int request = (int)fraction;
+        fraction -= request;
+        return (int)Math.Max(0, Math.Min(request, budget));
+    }
+
+    void Taps() {
+        float now = Time.realtimeSinceStartup;
+        if (!running || !clicking) {
+            tapFraction = 0;
+            tapAt = now;
+            return;
+        }
+        if (now - tapAt < 0.1f)return;
+        try {
+            var pets = Static(petsType, "Instance");
+            if (pets == null || !Flag(pets, "_init")) {
+                tapAt = now;
+                return;
+            }
+            long budget = TapCeiling - Math.Max(Number(pets, "_currentGained"),
+                Number(pets, "_currentAchievement"));
+            int count = TapGrant(ref tapFraction, now - tapAt, tapRate, budget);
+            tapAt = now;
+            if (count == 0)return;
+            Entry.Tap(count);
+            tapsSent += count;
+            if (problem.StartsWith("Clicks:"))problem = "";
+        } catch (Exception e) {
+            tapAt = now;
+            problem = "Clicks: " + (e.InnerException ?? e).Message;
+            diagnostics.Fault("Clicks", "tap.failed", e);
+        }
+    }
+#endif
+
     void Update() {
         if (closed) {
             Destroy(gameObject);
@@ -164,11 +247,23 @@ public sealed partial class Worker : MonoBehaviour {
         if (windowTime >= 0.5f) {
             frameAverage = windowTime / Math.Max(1, windowFrames);
             framePeak = windowWorst;
+#if AUTOCAT_MAC
+            // The game lowers its own frame rate in the background; only time beyond that target is load.
+            int target = Application.targetFrameRate;
+            float paced = target > 0 ? Math.Max(0, 1f / target - 1f / 60) : 0;
+            float average = frameAverage - paced, peak = framePeak - paced;
+            if (average > 0.028f)slowWindows++;
+            else slowWindows = 0;
+            if (slowWindows >= 3 || average > 0.045f) {
+                emoteBudget = Math.Max(0.25f, emoteBudget * 0.65f);
+            } else if (average < 0.022f && peak < 0.04f) {
+#else
             if (frameAverage > 0.028f)slowWindows++;
             else slowWindows = 0;
             if (slowWindows >= 3 || frameAverage > 0.045f) {
                 emoteBudget = Math.Max(0.25f, emoteBudget * 0.65f);
             } else if (frameAverage < 0.022f && framePeak < 0.04f) {
+#endif
                 if (running && emoting)
                     emoteBudget = Math.Min(emoteRate, emoteBudget + Math.Max(2, emoteRate * 0.1f));
             }
@@ -182,21 +277,35 @@ public sealed partial class Worker : MonoBehaviour {
             running = false;
             gifts = false;
             pawPass = false;
+#if AUTOCAT_MAC
+            instaGift = false;
+#endif
         }
+#if !AUTOCAT_MAC
+        // On macOS attaching again needs a password, so the paused component waits for the menu to return.
         if (DateTime.UtcNow.Ticks - Interlocked.Read(ref lastContact) > TimeSpan.FromSeconds(30).Ticks) {
             diagnostics.Write(LogLevel.Warn, "Connection", "watchdog.closed", "No contact for 30 seconds");
             closed = true;
             return;
         }
+#else
+        Taps();
+#endif
         try {
             if (problem.StartsWith("Emotes:"))problem = "";
             float slice = Time.realtimeSinceStartup;
             if (!running || !emoting)nextEmote = slice;
             int burst = 0;
+#if AUTOCAT_MAC
+            // At a low frame rate two per frame would cap the rate the menu promises.
+            int perFrame = Math.Max(2, (int)Math.Ceiling(emoteRate * Math.Min(0.1f, frameAverage)));
+#else
+            const int perFrame = 2;
+#endif
             bool emoteResolved = false;
             object frameEmote = null;
             while (running && emoting && emoteTotal < 2000000000 && Time.realtimeSinceStartup >= nextEmote &&
-                    burst++ < (emoteRate > 200 ? 64 : 2) && Time.realtimeSinceStartup - slice < 0.001f) {
+                    burst++ < (emoteRate > 200 ? 64 : perFrame) && Time.realtimeSinceStartup - slice < 0.001f) {
                 nextEmote += 1.0 / Math.Max(0.25, Math.Min(emoteBudget, emoteRate));
                 if (!emoteResolved) {
                     emoteResolved = true;
@@ -564,9 +673,63 @@ public sealed partial class Worker : MonoBehaviour {
         return true;
     }
 
+#if AUTOCAT_MAC
+    // A named pipe is a Unix socket here. Mono's own pipe server aborts the game when it serves a second
+    // connection, so this listens at the same address with a plain socket.
+    System.Net.Sockets.Socket listener;
+
+    // Ends the wait in Accept at once by connecting to it.
+    void Wake() {
+        try {
+            using (var self = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix,
+                    System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.IP))
+                self.Connect(new System.Net.Sockets.UnixDomainSocketEndPoint(ControlPath()));
+        } catch (Exception) {
+        }
+    }
+
+    static string ControlPath() {
+        return Path.Combine(Path.GetTempPath(), "CoreFxPipe_autocat-control-" + GetCurrentProcessId().ToString());
+    }
+
+    Stream Accept() {
+        if (listener == null) {
+            string path = ControlPath();
+            File.Delete(path);
+            var created = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix,
+                System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.IP);
+            try {
+                created.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(path));
+                created.Listen(4);
+            } catch {
+                created.Close();
+                throw;
+            }
+            listener = created;
+        }
+        // Closing a listening Unix socket does not wake a blocked accept on macOS, so this never blocks for long.
+        while (!listener.Poll(200000, System.Net.Sockets.SelectMode.SelectRead))
+            if (closed)return null;
+        if (closed)return null;
+        var stream = new System.Net.Sockets.NetworkStream(listener.Accept(), true);
+        lock (gate) {
+            if (closed) {
+                stream.Dispose();
+                return null;
+            }
+            pipe = stream;
+        }
+        return stream;
+    }
+#endif
+
     void Server() {
         while (!closed) {
             try {
+#if AUTOCAT_MAC
+                using (var p = Accept()) {
+                    if (p == null)break;
+#else
                 using (var p = new NamedPipeServerStream("autocat-control-" + GetCurrentProcessId().ToString(),
                         PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous)) {
                     lock (gate) {
@@ -574,12 +737,17 @@ public sealed partial class Worker : MonoBehaviour {
                         pipe = p;
                     }
                     p.WaitForConnection();
+#endif
                     using (var reader = new StreamReader(p, Encoding.UTF8, false, 1024, true))
                         using (var writer = new StreamWriter(p, new UTF8Encoding(false), 1024, true)) {
                             writer.AutoFlush = true;
                             int lastGiftCode = 0;
                             bool giftCodeSeen = false;
+#if AUTOCAT_MAC
+                            while (!closed) {
+#else
                             while (!closed && p.IsConnected) {
+#endif
                                 var line = reader.ReadLine();
                                 if (line == null)break;
                                 Interlocked.Exchange(ref lastContact, DateTime.UtcNow.Ticks);
@@ -607,7 +775,12 @@ public sealed partial class Worker : MonoBehaviour {
                                 }
                                 bool changedDiagnosticCommand = line != lastDiagnosticCommand;
                                 var values = line.Split('|');
+#if AUTOCAT_MAC
+                                if ((values.Length >= 8 && values.Length <= 10 || values.Length == 12) &&
+                                        values[0] == "SET") {
+#else
                                 if (values.Length >= 8 && values.Length <= 10 && values[0] == "SET") {
+#endif
                                     running = values[1] == "1";
                                     gifts = values[2] == "1";
                                     exchange = values[3] == "1";
@@ -628,6 +801,12 @@ public sealed partial class Worker : MonoBehaviour {
                                     }
                                     if (!running || !pawPass)pawPassReleased = true;
                                     int parsed;
+#if AUTOCAT_MAC
+                                    // Fields eleven and twelve: clicking and its rate.
+                                    clicking = values.Length > 11 && values[10] == "1";
+                                    if (values.Length > 11 && int.TryParse(values[11], out parsed))
+                                        tapRate = Math.Max(1, Math.Min(100000000, parsed));
+#endif
                                     if (int.TryParse(values[5], out parsed))
                                         emoteRate = Math.Max(1, Math.Min(100000000, parsed));
                                     if (changedDiagnosticCommand) {
@@ -644,6 +823,10 @@ public sealed partial class Worker : MonoBehaviour {
                             }
                         }
                 }
+#if AUTOCAT_MAC
+            } catch (IOException) {
+                // The menu closed while a line was on its way.
+#endif
             } catch (Exception e) {
                 if (!closed) {
                     diagnostics.Fault("Connection", "server.failed", e);
@@ -656,9 +839,15 @@ public sealed partial class Worker : MonoBehaviour {
                 running = false;
                 gifts = false;
                 pawPass = false;
+#if AUTOCAT_MAC
+                instaGift = false;
+#endif
             }
             if (!closed)Thread.Sleep(250);
         }
+#if AUTOCAT_MAC
+        if (listener != null)listener.Close();
+#endif
     }
 
     void OnDestroy() {
@@ -673,6 +862,9 @@ public sealed partial class Worker : MonoBehaviour {
             lock (gate) {
                 if (pipe != null)pipe.Dispose();
             }
+#if AUTOCAT_MAC
+            Wake();
+#endif
         } catch (Exception e) {
             clean = false;
             diagnostics.Fault("Runtime", "cleanup.pipe.failed", e);

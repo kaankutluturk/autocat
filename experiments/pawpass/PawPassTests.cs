@@ -1131,6 +1131,12 @@ static class PawPassTests {
                         Assert(rig.Worker.running && !rig.Worker.pawPass, "eight fields: off, rest applied");
                         send("SET|0|0|0|0|10|0|0|1|1|1");
                         Assert(rig.Worker.running && !rig.Worker.pawPass, "other shapes are ignored");
+#if AUTOCAT_MAC
+                        send("SET|1|0|0|0|10|0|0|0|5|1|25");
+                        Assert(rig.Worker.clicking, "twelve fields: clicking on");
+                        send("SET|1|0|0|0|10|0|0|0");
+                        Assert(!rig.Worker.clicking, "nine fields: clicking off");
+#endif
                         // Tenth field: gift button code.
                         send("SET|1|0|0|0|10|0|0|0|5");
                         Assert(rig.Worker.giftButton == 0, "first gift code adopted, not a press");

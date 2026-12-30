@@ -6,7 +6,8 @@ using System.Collections.Generic;
 namespace UnityEngine {
 public class Object {
     public bool Destroyed;
-    public string name = "";
+    string title = "";
+    public string name { get { return title; } set { title = value; } }
     public static void Destroy(Object value) { if (!System.Object.ReferenceEquals(value, null))value.Destroyed = true; }
     public static void DontDestroyOnLoad(Object value) { }
 
@@ -23,6 +24,7 @@ public class Object {
 }
 
 public class GameObject : Object {
+    public static readonly List<Component> Added = new List<Component>();
     public bool activeSelf = true;
     public bool activeInHierarchy { get { return activeSelf; } }
     public GameObject() { Resources.Objects.Add(this); }
@@ -32,12 +34,14 @@ public class GameObject : Object {
     public T AddComponent<T>() where T : Component, new() {
         var component = new T();
         component.gameObject = this;
+        Added.Add(component);
         return component;
     }
 }
 
 public class Component : Object {
-    public GameObject gameObject = new GameObject();
+    GameObject owner = new GameObject();
+    public GameObject gameObject { get { return owner; } set { owner = value; } }
 }
 
 public class Behaviour : Component {
@@ -66,8 +70,13 @@ public static class Resources {
     }
 }
 
+public static class Application {
+    static int rate = -1;
+    public static int targetFrameRate { get { return rate; } set { rate = value; } }
+}
+
 public static class Time {
-    public static float realtimeSinceStartup;
+    public static float realtimeSinceStartup { get; set; }
 }
 
 public static class PlayerPrefs {

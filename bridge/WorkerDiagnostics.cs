@@ -16,6 +16,9 @@ public sealed partial class Worker {
     int lastReadiness = -1;
     string lastDiagnosticProblem = "";
     bool diagnosticThrottled;
+#if AUTOCAT_MAC
+    long diagnosticTaps;
+#endif
 
     void DiagnosticStartup() {
         Diag.Current = diagnostics;
@@ -81,6 +84,12 @@ public sealed partial class Worker {
                     emoteCalls - diagnosticEmotes, emoteCalls, emoteRate, emoteTotal);
                 diagnostics.Values(LogLevel.Debug, "Polling", "summary",
                     "iterations={0} lifetime={1} source=process-memory", diagnosticPolls, lifetime);
+#if AUTOCAT_MAC
+                if (tapsSent != diagnosticTaps)
+                    diagnostics.Values(LogLevel.Info, "Clicks", "summary", "sentDelta={0} sentTotal={1} requestedRate={2}",
+                        tapsSent - diagnosticTaps, tapsSent, tapRate);
+                diagnosticTaps = tapsSent;
+#endif
                 diagnosticEmotes = emoteCalls;
                 diagnosticPolls = 0;
                 diagnosticAt = now + 30;

@@ -200,7 +200,14 @@ public sealed class DiagnosticLog : IDisposable {
     static readonly Regex steamIds = new Regex(@"\b7656119\d{10}\b");
     static readonly Regex addresses = new Regex(@"\b(?:\d{1,3}\.){3}\d{1,3}\b|[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}");
 
+#if AUTOCAT_MAC
+    static readonly Regex macPaths = new Regex(@"/(?:Users|private|var|tmp|Volumes)/[^\r\n""'<>|]*");
+#endif
+
     public static string Redact(string value) {
+#if AUTOCAT_MAC
+        value = macPaths.Replace(value, "<path>");
+#endif
         return addresses.Replace(steamIds.Replace(paths.Replace(value, "<path>"), "<steam-id>"), "<address>");
     }
 
@@ -376,6 +383,15 @@ public sealed class DiagnosticLog : IDisposable {
     public bool WaitForDrain(int milliseconds) { return worker.Join(milliseconds); }
 }
 
+#if AUTOCAT_MAC
+// The Mac menu writes a log of its own, so the game's log has a single writer.
+sealed class FileMutex {
+    public FileMutex(string name) { }
+    public bool WaitOne(uint ms) { return true; }
+    public void ReleaseMutex() { }
+    public void Close() { }
+}
+#else
 sealed class FileMutex {
     [System.Runtime.InteropServices.DllImport("kernel32.dll",
         CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
@@ -407,6 +423,7 @@ sealed class FileMutex {
         }
     }
 }
+#endif
 
 // A disabled default keeps offline UI/tests isolated and never touches game logs.
 public static class Diag {

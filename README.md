@@ -6,39 +6,63 @@
 **A compact automation helper for Bongo Cat.**
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Platform](https://img.shields.io/badge/platform-Windows-0078D6?logo=windows&logoColor=white)
+![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-0078D6)
 [![Latest release](https://img.shields.io/github/v/release/kaankutluturk/autocat)](https://github.com/kaankutluturk/autocat/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/kaankutluturk/autocat/total)](https://github.com/kaankutluturk/autocat/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/kaankutluturk/autocat/total)](https://github.com/kaankutluturk/autocat/releases)
 
 </div>
 
 ---
 
-AutoCat is a compact Windows utility for Bongo Cat. It automates clicking and
-emoting, collects and stacks gifts, claims PawPass rewards you have already
-earned, and exchanges duplicate cosmetics and emotes. AutoCat
-calls Bongo Cat's own functions directly instead of simulating mouse or
-keyboard input, and it never replaces or modifies any installed Bongo Cat
-file. The menu sizes itself to your display, and its accent color is yours to
-pick.
+AutoCat is a compact utility for Bongo Cat on Windows and macOS. It automates
+clicking and emoting, collects and stacks gifts, claims PawPass rewards you have
+already earned, and exchanges duplicate cosmetics and emotes. AutoCat calls
+Bongo Cat's own functions directly instead of simulating mouse or keyboard
+input, and it never replaces or modifies any installed Bongo Cat file. The menu
+sizes itself to your display, and its accent color is yours to pick.
 
 ## Download and run
 
-Download `autocat.exe` from the [Releases page](https://github.com/kaankutluturk/autocat/releases/latest)
-and run it. It's a single self-contained file: no installer, no separate
-DLL, nothing else to place alongside it. Bongo Cat can already be running or
-not; AutoCat attaches automatically either way.
+Bongo Cat can already be running or not when you open AutoCat.
+
+### Windows
+
+Download `autocat.exe` from the [latest release](https://github.com/kaankutluturk/autocat/releases/latest)
+and run it. It's a single self-contained file: no installer, no separate DLL,
+nothing else to place alongside it. AutoCat attaches to the game automatically.
+
+### macOS
+
+You need macOS 13 or later. The same download runs on Apple silicon and Intel
+Macs.
+
+1. Download and unzip [autocat-mac.zip](https://github.com/kaankutluturk/autocat/releases/download/v1.3.1-mac/autocat-mac.zip),
+   then open `AutoCat.app`.
+2. macOS blocks it the first time because it is not notarized by Apple. Allow it
+   in System Settings > Privacy & Security, then open it again.
+3. Start Bongo Cat. When the footer reads `waiting for component`, click
+   **attach** and enter your Mac password in the macOS dialog.
+
+Attaching is needed once each time the game starts. macOS asks for the password
+because loading code into another app needs administrator rights; AutoCat never
+sees it. On Apple silicon, Bongo Cat must not be set to open using Rosetta.
 
 ## Updating
 
-Starting with the updater-enabled build, AutoCat checks for signed updates when
-it opens. Click the update notice to download; when it is ready, close Bongo Cat
+**Windows.** Starting with 1.3.0, AutoCat checks for signed updates when it
+opens. Click the update notice to download; when it is ready, close Bongo Cat
 and click **install and restart**. AutoCat replaces its own file, keeps the
-previous version for a day in case it is needed, and starts paused. Your settings carry over.
+previous version for a day in case it is needed, and starts paused. Your settings
+carry over.
 
 Older copies need one manual upgrade: close both apps and replace `autocat.exe`.
 Future updates use the same stable download channel. Protected or linked folders
-may require a manual replacement; AutoCat does not request administrator access.
+may require a manual replacement; AutoCat does not request administrator access
+on Windows.
+
+**macOS.** AutoCat checks for a new version when it opens. Click the notice to
+open its download page, replace `AutoCat.app` with the new one, then restart
+Bongo Cat: the old version stays loaded in the game until it closes.
 
 ## First launch and controls
 
@@ -47,16 +71,24 @@ gifts, claim PawPass rewards or exchange anything. Insta Gift is the one
 exception: if it is checked, it stays armed while paused. Your checkboxes are
 remembered between launches, so pressing resume starts everything you left on.
 
-Insert shows or hides the menu. Home pauses or resumes automation. Both are
-rebindable in the Misc tab: click a binding, then press the key (with or
-without Ctrl, Shift, Alt or Win), mouse button or wheel direction you want, with
-the menu in front. AutoCat only watches the inputs you have bound.
+| Default binding | Windows | macOS |
+|---|---|---|
+| Show or hide the menu | Insert | F6 |
+| Pause or resume | Home | F7 |
 
-The menu is titled `autocat`. It has a taskbar button while it is visible, and
-AutoCat keeps an icon in the notification area while it runs: click it to show
-or hide the menu, or right-click it for show or hide and unload. Running
-`autocat.exe` again brings the existing menu forward instead of opening a
-second copy.
+Both are rebindable in the Misc tab: click a binding, then press the key (with or
+without modifiers), mouse button or wheel direction you want, with the menu in
+front. AutoCat only reacts to the inputs you have bound.
+
+On a Mac keyboard where the F-keys control brightness and sound, hold fn. A plain
+letter or number needs ctrl, alt or cmd with it, and other apps stop receiving a
+key you bind.
+
+On Windows the menu has a taskbar button while it is visible, and AutoCat keeps
+an icon in the notification area while it runs: click it to show or hide the
+menu, or right-click it for show or hide and unload. Running `autocat.exe` again
+brings the existing menu forward instead of opening a second copy. On macOS the
+icon is in the menu bar.
 
 ## The tabs
 
@@ -83,10 +115,9 @@ one chest with a token you already have, even while AutoCat is paused.
 
 ## Display and appearance
 
-The menu sizes itself to your display, following both your Windows scaling
-setting and your screen resolution. If you change either while AutoCat is
-open, or drag the menu to a monitor with different scaling, it resizes on its
-own.
+On Windows the menu follows both your scaling setting and your screen
+resolution. If you change either while AutoCat is open, or drag the menu to a
+monitor with different scaling, it resizes on its own.
 
 The **theme** tab sets the accent color used for the logo, highlights, and
 sliders. Pick one on the color wheel or type a hex code; **reset** brings back
@@ -95,11 +126,16 @@ the original. Reset Settings in the Misc tab restores it too.
 ## Settings and logs
 
 Settings save automatically a moment after you change them, and again when
-you hide the menu or unload. They live in `Documents\AutoCat\settings.xml`
-and logs in `Documents\AutoCat\logs\`, regardless of where `autocat.exe`
-runs from. Right-click the status footer to open the logs folder, copy the
-current session ID, or copy a full diagnostic summary. Logs stay on your
-machine and are never uploaded automatically.
+you hide the menu or unload. Where AutoCat runs from makes no difference:
+
+| | Windows | macOS |
+|---|---|---|
+| Settings | `Documents\AutoCat\settings.xml` | `~/Library/Application Support/AutoCat` |
+| Logs | `Documents\AutoCat\logs\` | `~/Library/Logs/AutoCat` |
+
+Right-click the status footer to open the logs folder, copy the current session
+ID, or copy a full diagnostic summary. Logs stay on your machine and are never
+uploaded automatically.
 
 ## Limitations
 
@@ -114,16 +150,20 @@ machine and are never uploaded automatically.
 - A Bongo Cat update may require a matching AutoCat release.
 - A key press shorter than about 15 milliseconds, as some macro tools send, can
   be missed by a binding.
-- Resizing while open needs Windows 10 version 1703 or later. On older
-  Windows the menu is sized once, when AutoCat starts.
+- On Windows, resizing while open needs Windows 10 version 1703 or later. On
+  older versions the menu is sized once, when AutoCat starts.
+- On macOS, unloading AutoCat stops it but leaves its component in the game until
+  the game restarts.
 
 ## Reporting a problem
 
-Attach the session log from `Documents\AutoCat\logs\`, note roughly when it
-happened and what was enabled, and open an issue on GitHub. Check the log
-yourself before sharing it.
+Attach the session log from the logs folder above, note whether you use Windows
+or macOS, roughly when it happened and what was enabled, and open an issue on
+GitHub. Check the log yourself before sharing it.
 
 ## Building from source
+
+### Windows
 
 You need 64-bit Windows with Windows PowerShell and the .NET Framework 4
 compiler (`csc.exe`, part of Windows), plus an installed copy of Bongo Cat,
@@ -158,6 +198,19 @@ suites write their build products and results to `test-output\`, which git
 ignores; each ends with an error if anything fails. They compile small stand-ins
 for the game's types, so they check AutoCat's own logic, not how the real game
 behaves. `Test-Packaging.ps1` needs the built `bin\autocat.exe`.
+
+### macOS
+
+You need Apple's Command Line Tools, the .NET SDK for its C# compiler, and an
+installed copy of Bongo Cat for Mac. From the repository folder:
+
+```sh
+macos/build.sh
+```
+
+Pass the path to `BongoCat.app` if it is not in the default Steam folder, and set
+`DOTNET=/path/to/dotnet` if `dotnet` is not on your PATH. The build writes
+`bin/AutoCat.app` and `bin/autocat-mac.zip`, and runs the app's own checks.
 
 ---
 
