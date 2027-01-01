@@ -1,5 +1,10 @@
-// The one Steamworks wrapper call the exchange result check makes.
+using System.Collections.Generic;
 namespace Heathen.SteamworksIntegration.API {
+public static class Inventory {
+    public static class Client {
+        public static HashSet<int> _mFullInventoryResults = new HashSet<int>();
+    }
+}
 public static class StatsAndAchievements {
     public static class Client {
         public static int Exchanges;

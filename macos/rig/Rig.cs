@@ -25,9 +25,10 @@ public class Ipc {
 }
 
 namespace BongoCat {
+public struct TapTotals { public int Gained, Lifetime, Spent; }
 public class Pets {
     public static Pets Instance;
-    public int _currentGained, _currentAchievement, _totalSpent;
+    public TapTotals _totals;
     public bool _init = true;
 }
 public class Shop { public static Shop NormalShop, EmoteShop; }
@@ -48,7 +49,10 @@ public static class Rig {
         BongoCat.Pets.Instance = new BongoCat.Pets();
         BongoCat.TapTapLootIntegration.Ipc.Instance = new BongoCat.TapTapLootIntegration.Ipc();
         var hook = new BongoCat.OSSpecific.GlobalKeyHook();
-        hook.OnKeyPressed = n => BongoCat.Pets.Instance._currentGained += n;
+        hook.OnKeyPressed = n => {
+            BongoCat.Pets.Instance._totals.Gained += n;
+            BongoCat.Pets.Instance._totals.Lifetime += n;
+        };
         BongoCat.OSSpecific.GlobalKeyHook.Instance = hook;
         object worker = null;
         MethodInfo update = null;
@@ -71,6 +75,6 @@ public static class Rig {
             // The game's background frame rate.
             Thread.Sleep(66);
         }
-        Console.WriteLine("taps={0}", BongoCat.Pets.Instance._currentGained);
+        Console.WriteLine("taps={0}", BongoCat.Pets.Instance._totals.Gained);
     }
 }

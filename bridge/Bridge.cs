@@ -211,8 +211,8 @@ public sealed partial class Worker : MonoBehaviour {
                 tapAt = now;
                 return;
             }
-            long budget = TapCeiling - Math.Max(Number(pets, "_currentGained"),
-                Number(pets, "_currentAchievement"));
+            var totals = Field(pets, "_totals");
+            long budget = TapCeiling - Math.Max(Number(totals, "Gained"), Number(totals, "Lifetime"));
             int count = TapGrant(ref tapFraction, now - tapAt, tapRate, budget);
             tapAt = now;
             if (count == 0)return;
@@ -373,8 +373,10 @@ public sealed partial class Worker : MonoBehaviour {
                 return;
             }
             bool nReady = (bool)Call(normal, "get_CanGetChest"), eReady = (bool)Call(emote, "get_CanGetChest");
-            int gained = Number(pets, "_currentGained"), lifetime = Number(pets, "_currentAchievement"),
-                spent = Number(pets, "_totalSpent");
+            // TapTotals is a struct. Read one snapshot after initialization, never cache the boxed value.
+            var totals = Field(pets, "_totals");
+            int gained = Number(totals, "Gained"), lifetime = Number(totals, "Lifetime"),
+                spent = Number(totals, "Spent");
             normalTokens = Tokens(false);
             emoteTokens = Tokens(true);
             try {

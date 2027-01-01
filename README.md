@@ -36,7 +36,7 @@ nothing else to place alongside it. AutoCat attaches to the game automatically.
 You need macOS 13 or later. The same download runs on Apple silicon and Intel
 Macs.
 
-1. Download and unzip [autocat-mac.zip](https://github.com/kaankutluturk/autocat/releases/download/v1.3.1-mac/autocat-mac.zip),
+1. Download and unzip [autocat-mac.zip](https://github.com/kaankutluturk/autocat/releases/download/v1.3.2-mac/autocat-mac.zip),
    then open `AutoCat.app`.
 2. macOS blocks it the first time because it is not notarized by Apple. Allow it
    in System Settings > Privacy & Security, then open it again.

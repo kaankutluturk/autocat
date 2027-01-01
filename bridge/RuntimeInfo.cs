@@ -6,7 +6,7 @@ using System.Reflection;
 [assembly: AssemblyProduct("AutoCat")]
 [assembly: AssemblyCompany("AutoCat")]
 [assembly: AssemblyCopyright("Copyright (c) 2026 Kaan Kutluturk")]
-[assembly: AssemblyFileVersion("1.3.1.0")]
+[assembly: AssemblyFileVersion("1.3.2.0")]
 
 namespace System.Reflection {
     [AttributeUsage(AttributeTargets.Assembly)]

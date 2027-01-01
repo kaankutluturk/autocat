@@ -11,8 +11,8 @@ sealed class PawPassClaim {
     readonly Assembly game;
     int resolved;
     FieldInfo instance, initialized, claimingAll, selectedPass, freeRows, premiumRows, requiredTaps,
-        freeMilestones, premiumMilestones, rowMilestone, revealing, inventory, fetching;
-    MethodInfo tapsFor, joined, hasFree, hasPremium, unclaimed;
+        freeMilestones, premiumMilestones, rowMilestone, revealing, inventory, inventoryReady, refreshes;
+    MethodInfo tapsFor, joined, hasFree, hasPremium, unclaimed, refreshCount;
     object pending, pendingPass, lapsed, lapsedPass, candidate, candidateRow;
     bool pendingPremium, lapsedPremium;
     int pendingIndex, lapsedIndex, requests, unconfirmed;
@@ -143,11 +143,16 @@ sealed class PawPassClaim {
         return list != null && lapsedIndex < list.Count && Object.ReferenceEquals(list[lapsedIndex], lapsed);
     }
 
-    // The game is fetching the inventory or running its own claim-all.
+    // GetAllItems registers each pending full refresh until Steam returns its result.
+    bool Waiting(object manager, object items) {
+        if (!(bool)inventoryReady.GetValue(items) || (bool)claimingAll.GetValue(manager))return true;
+        var pendingRefreshes = refreshes.GetValue(null);
+        return pendingRefreshes == null || (int)refreshCount.Invoke(pendingRefreshes, NoArgs) != 0;
+    }
+
     bool Occupied() {
         object manager = instance.GetValue(null), items = inventory.GetValue(null);
-        return Live(manager) && Live(items) &&
-            ((bool)fetching.GetValue(items) || (bool)claimingAll.GetValue(manager));
+        return !Live(manager) || !Live(items) || Waiting(manager, items);
     }
 
     string Evaluate(bool busy, float now) {
@@ -155,7 +160,7 @@ sealed class PawPassClaim {
         candidate = null;
         object manager = instance.GetValue(null), items = inventory.GetValue(null);
         if (!Live(manager) || !Live(items) || !(bool)initialized.GetValue(manager))return "pawpass not ready";
-        if ((bool)fetching.GetValue(items) || (bool)claimingAll.GetValue(manager))return "pawpass waiting";
+        if (Waiting(manager, items))return "pawpass waiting";
         if (busy)return "";
         object pass = selectedPass.GetValue(manager);
         if (!Live(pass))return "pawpass not ready";
@@ -264,7 +269,13 @@ sealed class PawPassClaim {
             claim = rowClaim;
 #endif
             inventory = Member(items, "Instance", items, true);
-            fetching = Member(items, "FetchingItems", typeof(bool), false);
+            inventoryReady = Member(items, "IsInitialized", typeof(bool), false);
+            var client = Assembly.Load("Heathen.Steamworks").GetType(
+                "Heathen.SteamworksIntegration.API.Inventory+Client", true, false);
+            refreshes = client.GetField("_mFullInventoryResults", Any);
+            if (refreshes == null || !refreshes.IsStatic)
+                throw new MissingFieldException(client.Name + "._mFullInventoryResults");
+            refreshCount = Method(refreshes.FieldType, "get_Count", typeof(int), false);
             resolved = 1;
             Diag.Write(LogLevel.Info, "PawPass", "resolved", "game members found; claims use the game's own row");
         } catch (Exception e) {

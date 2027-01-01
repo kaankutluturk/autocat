@@ -686,8 +686,9 @@ static class PawPassTests {
                 }
         });
         Check("inventory fetch, native claim-all or a revealing row: no claim, waiting", () => {
-            for (int mode = 0; mode < 3; mode++)
+            for (int mode = 0; mode < 4; mode++)
                 using (var rig = new Rig(4, 200)) {
+                    if (mode == 3)CatInventory.Instance.IsInitialized = false;
                     if (mode == 0)CatInventory.Instance.FetchingItems = true;
                     if (mode == 1)rig.Manager.TestSetClaimingAll(true);
                     if (mode == 2)rig.Row(false, 0).IsRevealing = true;
@@ -696,6 +697,7 @@ static class PawPassTests {
                     Assert(rig.Claims() == 0 && FakeSteam.Submitted.Count == 0, "no claim, mode " + mode);
                     Assert(rig.Status() == "pawpass waiting", "mode " + mode + ": " + rig.Status());
                     CatInventory.Instance.FetchingItems = false;
+                    CatInventory.Instance.IsInitialized = true;
                     rig.Manager.TestSetClaimingAll(false);
                     rig.Row(false, 0).IsRevealing = false;
                     rig.Run(9);

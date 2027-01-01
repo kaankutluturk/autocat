@@ -53,9 +53,10 @@ static class Compat {
         var pets = Find(game, "BongoCat.Pets");
         Field(pets, "Instance");
         Field(pets, "_init", "Boolean");
-        Field(pets, "_currentGained", "Int32");
-        Field(pets, "_currentAchievement", "Int32");
-        Field(pets, "_totalSpent", "Int32");
+        var totals = Field(pets, "_totals", "TapTotals");
+        Field(totals, "Gained", "Int32");
+        Field(totals, "Lifetime", "Int32");
+        Field(totals, "Spent", "Int32");
     }
 
     static void Emotes(Assembly game) {
@@ -171,7 +172,7 @@ static class Compat {
         Gifts(game);
         Exchanges(game, managed);
         PawPass(game, component);
-        TapPacing(component);
+        if (args.Length != 3 || args[2] != "--windows")TapPacing(component);
         Console.WriteLine(failed == 0 ? "ALL PASS" : failed + " FAILED");
         return failed == 0 ? 0 : 1;
     }

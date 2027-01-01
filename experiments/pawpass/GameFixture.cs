@@ -194,10 +194,11 @@ public class SteamExchange : SteamItemBase {
 }
 
 namespace BongoCat {
+public struct TapTotals { public int Gained, Lifetime, Spent; }
 public class Pets : MonoBehaviour {
     public static Pets Instance;
     public bool _init = true;
-    public int _currentGained, _currentAchievement, _totalSpent;
+    public TapTotals _totals;
 }
 
 public class ShopItem : MonoBehaviour {
@@ -322,7 +323,15 @@ public class ItemExchange : MonoBehaviour {
 public class CatInventory : MonoBehaviour {
     public static CatInventory Instance;
     public List<object> Items = new List<object>();
-    public bool FetchingItems;
+    public bool IsInitialized = true;
+    public CatInventory() { FetchingItems = false; }
+    public bool FetchingItems {
+        set {
+            var handles = Heathen.SteamworksIntegration.API.Inventory.Client._mFullInventoryResults;
+            if (value)handles.Add(1);
+            else handles.Clear();
+        }
+    }
 }
 }
 

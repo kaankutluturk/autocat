@@ -5,7 +5,7 @@ using AutoCat.Diagnostics;
 
 static class EmbeddedRuntime {
     // Bump with every release; build.ps1 rejects a value that does not match the version.
-    internal const string RuntimeId = "131";
+    internal const string RuntimeId = "132";
     internal static string FileName {
         get { return "autocat.runtime." + RuntimeId + ".dll"; }
     }
